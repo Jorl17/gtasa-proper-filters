@@ -4,10 +4,12 @@
  * Proper Shaders treats any higher value as 2. The F4 editor builds its dropdown from the {0=...|1=...} list in the
  * comment after the key, so we add entries there and give them a meaning here.
  *
- * Our styles are in kStyles below: each is one of Proper Shaders' filters with ScreenExpOffset_Day,
- * ScreenExpOffset_Night and GammaOffset raised and ColorFilterIntensity scaled, over the values in the ini. With a
- * colour filter on, Proper Shaders lowers the exposure by ScreenExpOffset, and the PS2 filter darkens the picture
- * further with its tint. At start we write the names of all styles into the list after ColorFilter, so the
+ * Our styles are in kStyles below: each is one of Proper Shaders' filters with amounts added to ScreenExpOffset_Day,
+ * ScreenExpOffset_Night, WhitePointOverride and GammaOffset, and a factor for ColorFilterIntensity, over the values in
+ * the ini. With a colour filter on, Proper Shaders lowers the exposure by ScreenExpOffset and uses WhitePointOverride
+ * (1.5) in place of WhitePoint (1.1), and the PS2 filter darkens the picture further with its tint. A lower white
+ * point brightens the picture, and a lower gamma lifts the shadows. The gamma must stay above 1: at 1 or less
+ * Proper Shaders leaves its gamma conversion off and the picture jumps darker. At start we write the names of all styles into the list after ColorFilter, so the
  * dropdown always matches kStyles.
  *
  * We hook the function in ProperShaders.asi that reads [RockstarFilters] into its settings block. Proper Shaders
@@ -25,16 +27,17 @@ enum Filter { FILTER_NEUTRAL = 0, FILTER_PC = 1, FILTER_PS2 = 2, FIRST_STYLE = 3
 typedef struct {
     const char *name;
     enum Filter filter;
-    float exposure_day, exposure_night, gamma, intensity_scale;
+    float exposure_day, exposure_night, white_point, gamma, intensity_scale;
 } Style;
 
 /* ColorFilter = FIRST_STYLE + index. */
 static const Style kStyles[] = {
-    {"PS2 Light (App Recipes)", FILTER_PS2, 1.0f, 0.5f, 0.05f, 1.0f},
-    {"PS2 Brighter (App Recipes)", FILTER_PS2, 1.5f, 1.0f, 0.15f, 1.0f},
-    {"PS2 Brightest (App Recipes)", FILTER_PS2, 2.5f, 1.5f, 0.15f, 1.0f},
-    {"PS2 Soft Tint (App Recipes)", FILTER_PS2, 1.5f, 1.0f, 0.15f, 0.7f},
-    {"PC/Xbox Brighter (App Recipes)", FILTER_PC, 1.5f, 1.0f, 0.15f, 1.0f},
+    /* name                              filter      exp day  exp night  white  gamma  intensity */
+    {"PS2 Light (App Recipes)",          FILTER_PS2, 0.5f,    0.5f,      -0.2f, -0.1f, 1.0f},
+    {"PS2 Brighter (App Recipes)",       FILTER_PS2, 1.0f,    0.5f,      -0.4f, -0.2f, 1.0f},
+    {"PS2 Brightest (App Recipes)",      FILTER_PS2, 1.5f,    1.0f,      -0.5f, -0.2f, 0.9f},
+    {"PS2 Soft Tint (App Recipes)",      FILTER_PS2, 1.0f,    0.5f,      -0.4f, -0.2f, 0.6f},
+    {"PC/Xbox Brighter (App Recipes)",   FILTER_PC,  1.0f,    0.5f,      -0.4f, -0.2f, 1.0f},
 };
 #define STYLE_COUNT ((int)(sizeof kStyles / sizeof kStyles[0]))
 
@@ -45,6 +48,7 @@ static const Style kStyles[] = {
 #define OFS_INTENSITY 0x08
 #define OFS_EXP_DAY 0x0c
 #define OFS_EXP_NIGHT 0x10
+#define OFS_WHITE_POINT 0x14
 #define OFS_GAMMA 0x18
 
 /* The first 0x35 bytes of the function. The two absolute addresses in it (at 0x22 and 0x31) move with the base. */
@@ -91,8 +95,10 @@ static void __fastcall read_filters_hook(void *settings, void *unused, void *sou
     *(float *)(s + OFS_INTENSITY) *= style->intensity_scale;
     *(float *)(s + OFS_EXP_DAY) += style->exposure_day;
     *(float *)(s + OFS_EXP_NIGHT) += style->exposure_night;
+    float white = *(float *)(s + OFS_WHITE_POINT) + style->white_point;
+    *(float *)(s + OFS_WHITE_POINT) = white < 0.1f ? 0.1f : white;
     float gamma = *(float *)(s + OFS_GAMMA) + style->gamma;
-    *(float *)(s + OFS_GAMMA) = gamma > 1.0f ? 1.0f : gamma;
+    *(float *)(s + OFS_GAMMA) = gamma < -1.0f ? -1.0f : gamma > 1.0f ? 1.0f : gamma;
 }
 
 /* Replace the {...} list on the ColorFilter line of the ini with Proper Shaders' three filters and our styles. We
