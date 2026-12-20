@@ -4,9 +4,11 @@
  * Proper Shaders treats any higher value as 2. The F4 editor builds its dropdown from the {0=...|1=...} list in the
  * comment after the key, so we add entries there and give them a meaning here.
  *
- * 3 = PS2 Brighter (App Recipes): the PS2 filter, with ScreenExpOffset_Day raised by 1.5, ScreenExpOffset_Night by
- * 1.0 and GammaOffset by 0.15 over the values in the ini. With a colour filter on, Proper Shaders lowers the exposure
- * by ScreenExpOffset, and the PS2 filter darkens the picture further with its tint.
+ * Our styles are in kStyles below: each is one of Proper Shaders' filters with ScreenExpOffset_Day,
+ * ScreenExpOffset_Night and GammaOffset raised and ColorFilterIntensity scaled, over the values in the ini. With a
+ * colour filter on, Proper Shaders lowers the exposure by ScreenExpOffset, and the PS2 filter darkens the picture
+ * further with its tint. At start we write the names of all styles into the list after ColorFilter, so the
+ * dropdown always matches kStyles.
  *
  * We hook the function in ProperShaders.asi that reads [RockstarFilters] into its settings block (Proper Shaders
  * calls it at start and when the settings are applied or reloaded). After it returns, we read ColorFilter from the
@@ -17,12 +19,29 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { STYLE_PS2 = 2, STYLE_PS2_BRIGHTER = 3 };
+enum Filter { FILTER_NEUTRAL = 0, FILTER_PC = 1, FILTER_PS2 = 2, FIRST_STYLE = 3 };
+
+typedef struct {
+    const char *name;
+    enum Filter filter;
+    float exposure_day, exposure_night, gamma, intensity_scale;
+} Style;
+
+/* ColorFilter = FIRST_STYLE + index. */
+static const Style kStyles[] = {
+    {"PS2 Light (App Recipes)", FILTER_PS2, 1.0f, 0.5f, 0.05f, 1.0f},
+    {"PS2 Brighter (App Recipes)", FILTER_PS2, 1.5f, 1.0f, 0.15f, 1.0f},
+    {"PS2 Brightest (App Recipes)", FILTER_PS2, 2.5f, 1.5f, 0.15f, 1.0f},
+    {"PS2 Soft Tint (App Recipes)", FILTER_PS2, 1.5f, 1.0f, 0.15f, 0.7f},
+    {"PC/Xbox Brighter (App Recipes)", FILTER_PC, 1.5f, 1.0f, 0.15f, 1.0f},
+};
+#define STYLE_COUNT ((int)(sizeof kStyles / sizeof kStyles[0]))
 
 /* The function's address and settings block in ProperShaders.asi 12-26 (image base 0x10000000). */
 #define PS_BASE 0x10000000u
 #define READ_FILTERS_RVA (0x100e8ce0u - PS_BASE)
 #define OFS_COLOR_FILTER 0x04
+#define OFS_INTENSITY 0x08
 #define OFS_EXP_DAY 0x0c
 #define OFS_EXP_NIGHT 0x10
 #define OFS_GAMMA 0x18
@@ -50,14 +69,56 @@ static void log_line(const char *text) {
 
 static void __fastcall read_filters_hook(void *settings, void *unused) {
     g_original(settings, unused);
-    int style = (int)GetPrivateProfileIntA("RockstarFilters", "ColorFilter", 0, g_ini);
-    if (style != STYLE_PS2_BRIGHTER) return;
+    int index = (int)GetPrivateProfileIntA("RockstarFilters", "ColorFilter", 0, g_ini) - FIRST_STYLE;
+    if (index < 0 || index >= STYLE_COUNT) return;
+    const Style *style = &kStyles[index];
     unsigned char *s = (unsigned char *)settings;
-    *(int *)(s + OFS_COLOR_FILTER) = STYLE_PS2;
-    *(float *)(s + OFS_EXP_DAY) += 1.5f;
-    *(float *)(s + OFS_EXP_NIGHT) += 1.0f;
-    float gamma = *(float *)(s + OFS_GAMMA) + 0.15f;
+    *(int *)(s + OFS_COLOR_FILTER) = style->filter;
+    *(float *)(s + OFS_INTENSITY) *= style->intensity_scale;
+    *(float *)(s + OFS_EXP_DAY) += style->exposure_day;
+    *(float *)(s + OFS_EXP_NIGHT) += style->exposure_night;
+    float gamma = *(float *)(s + OFS_GAMMA) + style->gamma;
     *(float *)(s + OFS_GAMMA) = gamma > 1.0f ? 1.0f : gamma;
+}
+
+/* Replace the {...} list on the ColorFilter line of the ini with Proper Shaders' three filters and our styles. We
+ * write the file only when the list differs, and leave every other byte as it is. */
+static void write_dropdown_list(void) {
+    HANDLE f = CreateFileA(g_ini, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD size = GetFileSize(f, NULL), got = 0;
+    char *text = size != INVALID_FILE_SIZE && size < (1u << 20) ? HeapAlloc(GetProcessHeap(), 0, size + 1) : NULL;
+    if (text && (!ReadFile(f, text, size, &got, NULL) || got != size)) got = 0;
+    CloseHandle(f);
+    if (!text || got != size) goto done;
+    text[size] = 0;
+
+    char *line = text;
+    while (line && !(strncmp(line, "ColorFilter", 11) == 0 && (line[11] == ' ' || line[11] == '=')))
+        line = (line = strchr(line, '\n')) ? line + 1 : NULL;
+    if (!line) goto done;
+    char *eol = strchr(line, '\n');
+    char *open = strstr(line, "{0=");
+    char *close = open ? strchr(open, '}') : NULL;
+    if (!open || !close || (eol && close > eol)) goto done;
+
+    char list[1024];
+    int n = snprintf(list, sizeof list, "{0=Neutral|1=PC/Xbox|2=PS2");
+    for (int i = 0; i < STYLE_COUNT; i++)
+        n += snprintf(list + n, sizeof list - n, "|%d=%s", FIRST_STYLE + i, kStyles[i].name);
+    n += snprintf(list + n, sizeof list - n, "}");
+    if ((size_t)(close + 1 - open) == (size_t)n && memcmp(open, list, n) == 0) goto done;
+
+    f = CreateFileA(g_ini, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) goto done;
+    DWORD put;
+    WriteFile(f, text, (DWORD)(open - text), &put, NULL);
+    WriteFile(f, list, (DWORD)n, &put, NULL);
+    WriteFile(f, close + 1, (DWORD)(text + size - (close + 1)), &put, NULL);
+    CloseHandle(f);
+    log_line("Wrote our styles into the Color filter list in ProperShaders - PostFX.ini.");
+done:
+    if (text) HeapFree(GetProcessHeap(), 0, text);
 }
 
 static int matches(const unsigned char *code, unsigned int base) {
@@ -100,7 +161,8 @@ static void install(HMODULE ps) {
     target[5] = 0x90;
     VirtualProtect(target, STOLEN, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, STOLEN);
-    log_line("Extra colour filters on: ColorFilter 3 = PS2 Brighter (App Recipes).");
+    write_dropdown_list();
+    log_line("Extra colour filters on.");
 }
 
 /* ProperShaders.asi may load after us, so we wait for it on a thread. It reads its settings only once the game has

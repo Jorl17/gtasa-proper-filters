@@ -2,11 +2,12 @@
 
 Extra colour filter styles for SA Proper Shaders 12-26, picked in F4 > PostFX > Color filter.
 
-- 3 = PS2 Brighter (App Recipes): the PS2 filter with ScreenExpOffset_Day +1.5, ScreenExpOffset_Night +1.0 and
-  GammaOffset +0.15 over the values in "ProperShaders - PostFX.ini".
+The styles are in kStyles in filters.c: PS2 Light, PS2 Brighter, PS2 Brightest, PS2 Soft Tint and PC/Xbox
+Brighter, as ColorFilter 3 to 7. Each is one of Proper Shaders' filters with ScreenExpOffset_Day,
+ScreenExpOffset_Night and GammaOffset raised and ColorFilterIntensity scaled, over the values in the ini.
 
-The dropdown entry comes from the comment after ColorFilter in that ini:
-`{0=Neutral|1=PC/Xbox|2=PS2|3=PS2 Brighter (App Recipes)}`.
+At start the add-on writes the names into the list after ColorFilter in "ProperShaders - PostFX.ini", from which the
+F4 editor builds the dropdown. test_list.c runs that step on a copy of an ini.
 
 Build with llvm-mingw:
 
