@@ -55,3 +55,49 @@ that reads `ColorFilter`.
 
 Nothing to port: the F4 editor builds the Color filter dropdown from the `{0=...|1=...}` list in the comment after
 `ColorFilter`, and the add-on writes its style names into that list at start.
+
+## 6. The sun star fade
+
+`filters.c` also changes how Proper Shaders hides the sun's star (`[SimulateHDR] StarFlare_Sun`) behind buildings.
+It needs three places in `ProperShaders.asi` and three in `gta_sa.exe`.
+
+### Why
+
+The pixel shader of the `StarExtract` pass in `resources\shaders\SimulateHDR.psfx` tests the depth at 5 points around
+the sun on every frame and counts the ones that see sky (depth above 0.99). The star's strength is that count times
+0.2, so it can only be 0, 20, 40, 60, 80 or 100 %, and it changes in one frame. With the star at strength 2, hiding the
+sun dropped the whole picture by about 11 % in one or two frames. The test only runs while `g_StarSunProbe.z` is above
+0.5, and the star's colour `g_StarSunColor` multiplies everything the shader adds for the sun.
+
+To read the shader: the `.psfx` file holds Direct3D 9 bytecode. Each shader starts with the version token
+`00 03 FF FF` (ps_3_0) and ends with `FF FF 00 00`. `D3DDisassemble` from `d3dcompiler_47.dll` turns each blob into
+text with its parameter names and registers; the one with `g_StarSunProbe` (c6) and `StarDepth` (s0) is
+`StarExtract`.
+
+### The places in ProperShaders.asi
+
+| What | 12-26 address | How to find it |
+|---|---|---|
+| Set a shader vector by name, `thiscall (effect, name, const float *value)`, `ret 8` | `0x100fe440`, first bytes `55 8B EC 83 EC 0C` | the function called right after `push offset "g_StarSunProbe"` |
+| The call that sets `g_StarSunColor` | `0x100b089e` (`E8` + rel32) | the `call` after `push 0x1030e3a8`, the address of the string `g_StarSunColor` |
+| The call that sets `g_StarSunProbe` | `0x100b08ae` (`E8` + rel32) | the `call` after `push 0x1030e398`, the address of `g_StarSunProbe` |
+
+Search the disassembly (`llvm-objdump -d --no-show-raw-insn ProperShaders.asi`) for `pushl $0x<string address>`; the
+next `calll` is the call to redirect. `tools/ghidra/DumpPs.java` with the strings `g_StarSun` and `g_StarSunProbe`
+decompiles the function around them (`FUN_100b0450` in 12-26).
+
+We point only those two calls at our functions. The colour call multiplies the colour by how much of the sun is
+visible, faded over `kSunFadeSeconds` (0.35 s). The probe call sets `z` to 0, which turns the shader's own test off.
+
+### The places in gta_sa.exe 1.0 US
+
+| What | Address | Checked bytes |
+|---|---|---|
+| `CWorld::GetIsLineOfSightClear(from, to, buildings, vehicles, peds, objects, dummies, seeThrough, cameraIgnore)`, cdecl | `0x56A490` | `83 EC 5C 66 81 3D 78 CD B7 00` |
+| `TheCamera`; its matrix pointer is at +0x14, the position at +0x30 in the matrix | `0xB6F028` | |
+| `CTimeCycle::m_VectorToSun[16]` and `CTimeCycle::m_CurrentStoredValue` | `0xB7CA50`, `0xB79FD0` | |
+
+These come from gta-reversed (`RH_ScopedInstall` and `StaticRef` lines in `World.cpp` and `TimeCycle.h`).
+
+When any checked byte differs, the add-on logs "the sun star keeps its own test" and leaves the star as Proper Shaders
+made it.

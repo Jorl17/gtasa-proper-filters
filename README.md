@@ -7,6 +7,10 @@ Brighter, as ColorFilter 3 to 7. Each is one of Proper Shaders' filters with amo
 ScreenExpOffset_Night, WhitePointOverride and GammaOffset and a factor for ColorFilterIntensity, over the values in
 the ini.
 
+The add-on also fades the sun's star (StarFlare_Sun) in and out over about a third of a second when buildings, cars
+or objects pass in front of the sun. Proper Shaders hides it in steps of 20 % within one frame. PORTING.md, section 6,
+explains how and lists the addresses.
+
 At start the add-on writes the names into the list after ColorFilter in "ProperShaders - PostFX.ini", from which the
 F4 editor builds the dropdown. test_list.c runs that step on a copy of an ini.
 

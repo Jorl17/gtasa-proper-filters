@@ -16,11 +16,19 @@
  * calls it at start, and the F4 editor calls it with its unsaved values whenever an option changes. The function
  * clamps ColorFilter to 0..2, so we raise that limit to 127 in its code, and after it returns we turn our style
  * number into the base filter and the adjusted values. We check the function's bytes first and leave Proper Shaders
- * alone when they differ, for example in another version. */
+ * alone when they differ, for example in another version.
+ *
+ * We also fade the sun's star (StarFlare_Sun) in and out smoothly. Proper Shaders' StarExtract shader decides whether
+ * the sun is hidden by testing the depth at 5 points around it on every frame, so the star jumps between 0, 20, 40,
+ * 60, 80 and 100% when a building passes in front of the sun. We turn that test off through its own switch
+ * (g_StarSunProbe.z) and instead multiply the star's colour (g_StarSunColor) by how much of the sun the game itself
+ * sees, from 5 line-of-sight checks toward the sun, faded with a time constant of kSunFadeSeconds. PORTING.md says how
+ * each address was found. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 enum Filter { FILTER_NEUTRAL = 0, FILTER_PC = 1, FILTER_PS2 = 2, FIRST_STYLE = 3 };
 
@@ -189,6 +197,114 @@ static void install(HMODULE ps) {
     log_line("Extra colour filters on.");
 }
 
+/* The sun star fade. In ProperShaders.asi 12-26, the function that sets a shader vector by name is a thiscall
+ * (effect, name, const float *value) with ret 8. The StarExtract setup calls it for g_StarSunColor and then for
+ * g_StarSunProbe from the two calls below, and we point only those two calls at our functions. */
+#define SET_VECTOR_RVA (0x100fe440u - PS_BASE)
+#define CALL_SUN_COLOR_RVA (0x100b089eu - PS_BASE)
+#define CALL_SUN_PROBE_RVA (0x100b08aeu - PS_BASE)
+static const unsigned char kSetVectorCode[] = {0x55, 0x8b, 0xec, 0x83, 0xec, 0x0c};
+static const float kSunFadeSeconds = 0.35f;
+typedef void(__fastcall *SetVector)(void *effect, void *unused, const char *name, const float *value);
+static SetVector g_set_vector;
+static float g_sun_seen = -1.0f; /* the faded share of the sun that is visible; -1 before the first frame */
+static LARGE_INTEGER g_sun_time;
+
+/* GTA SA 1.0 US: CWorld::GetIsLineOfSightClear, TheCamera (its matrix pointer at +0x14, position at +0x30 in the
+ * matrix), CTimeCycle::m_VectorToSun[16] and CTimeCycle::m_CurrentStoredValue, from the gta-reversed project. */
+#define GAME_LINE_OF_SIGHT_CLEAR 0x56A490u
+static const unsigned char kLineOfSightCode[] = {0x83, 0xec, 0x5c, 0x66, 0x81, 0x3d, 0x78, 0xcd, 0xb7, 0x00};
+#define GAME_CAMERA 0xB6F028u
+#define GAME_VECTOR_TO_SUN 0xB7CA50u
+#define GAME_STORED_VALUE 0xB79FD0u
+typedef struct { float x, y, z; } Vec;
+typedef char(__cdecl *LineOfSightClear)(const Vec *from, const Vec *to, char buildings, char vehicles, char peds,
+                                        char objects, char dummies, char see_through, char camera_ignore);
+
+static Vec cross(Vec a, Vec b) { return (Vec){a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+static Vec unit(Vec a) {
+    float n = sqrtf(a.x * a.x + a.y * a.y + a.z * a.z);
+    return n > 0 ? (Vec){a.x / n, a.y / n, a.z / n} : a;
+}
+
+/* The share of 5 points on the sun's disc, the centre and 4 around it, that the camera sees past buildings, cars
+ * and objects. A negative result means the camera is not set up yet. */
+static float sun_visible_now(void) {
+    unsigned stored = *(volatile unsigned *)GAME_STORED_VALUE;
+    uintptr_t matrix = *(volatile uintptr_t *)(GAME_CAMERA + 0x14);
+    if (stored >= 16 || !matrix) return -1.0f;
+    Vec sun = unit(*(const Vec *)(GAME_VECTOR_TO_SUN + 12 * stored));
+    Vec camera = *(const Vec *)(matrix + 0x30);
+    Vec u = unit(cross(sun, fabsf(sun.z) < 0.9f ? (Vec){0, 0, 1} : (Vec){1, 0, 0}));
+    Vec w = cross(sun, u);
+    const float distance = 800.0f, spread = 0.006f * 800.0f; /* about a third of a degree, the sun's size */
+    static const float offsets[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    LineOfSightClear clear = (LineOfSightClear)GAME_LINE_OF_SIGHT_CLEAR;
+    int seen = 0;
+    for (int i = 0; i < 5; i++) {
+        float a = offsets[i][0] * spread, b = offsets[i][1] * spread;
+        Vec to = {camera.x + sun.x * distance + u.x * a + w.x * b, camera.y + sun.y * distance + u.y * a + w.y * b,
+                  camera.z + sun.z * distance + u.z * a + w.z * b};
+        seen += clear(&camera, &to, 1, 1, 0, 1, 1, 0, 0) ? 1 : 0;
+    }
+    return seen / 5.0f;
+}
+
+static void __fastcall set_sun_color(void *effect, void *unused, const char *name, const float *value) {
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    float seen = sun_visible_now();
+    if (seen >= 0.0f) {
+        if (g_sun_seen < 0.0f) {
+            g_sun_seen = seen;
+        } else {
+            double step = (double)(now.QuadPart - g_sun_time.QuadPart) / (double)frequency.QuadPart;
+            if (step > 1.0) step = 1.0;
+            g_sun_seen += (seen - g_sun_seen) * (float)(1.0 - exp(-step / kSunFadeSeconds));
+        }
+        g_sun_time = now;
+    }
+    float faded = g_sun_seen < 0.0f ? 1.0f : g_sun_seen;
+    float color[4] = {value[0] * faded, value[1] * faded, value[2] * faded, value[3]};
+    g_set_vector(effect, unused, name, color);
+}
+
+/* z switches the shader's own depth test of the sun on (above 0.5) or off. */
+static void __fastcall set_sun_probe(void *effect, void *unused, const char *name, const float *value) {
+    float probe[4] = {value[0], value[1], 0.0f, value[3]};
+    g_set_vector(effect, unused, name, probe);
+}
+
+/* Point the call at site, a call to the set-vector function, at hook. */
+static int redirect_call(unsigned char *site, unsigned char *set_vector, void *hook) {
+    if (site[0] != 0xe8 || site + 5 + *(int *)(site + 1) != set_vector) return 0;
+    DWORD old;
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) return 0;
+    *(int *)(site + 1) = (int)((unsigned char *)hook - (site + 5));
+    VirtualProtect(site, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    return 1;
+}
+
+static void install_sun_fade(HMODULE ps) {
+    unsigned char *base = (unsigned char *)ps;
+    unsigned char *set_vector = base + SET_VECTOR_RVA;
+    unsigned char *color_call = base + CALL_SUN_COLOR_RVA, *probe_call = base + CALL_SUN_PROBE_RVA;
+    int known = memcmp(set_vector, kSetVectorCode, sizeof kSetVectorCode) == 0 && color_call[0] == 0xe8 &&
+                color_call + 5 + *(int *)(color_call + 1) == set_vector && probe_call[0] == 0xe8 &&
+                probe_call + 5 + *(int *)(probe_call + 1) == set_vector &&
+                memcmp((const void *)GAME_LINE_OF_SIGHT_CLEAR, kLineOfSightCode, sizeof kLineOfSightCode) == 0;
+    if (!known) {
+        log_line("ProperShaders.asi or gta_sa.exe is not the version we know: the sun star keeps its own test.");
+        return;
+    }
+    g_set_vector = (SetVector)(void *)set_vector;
+    if (redirect_call(color_call, set_vector, (void *)set_sun_color) &&
+        redirect_call(probe_call, set_vector, (void *)set_sun_probe))
+        log_line("Sun star fade on.");
+}
+
 /* ProperShaders.asi may load after us, so we wait for it on a thread. It reads its settings only once the game has
  * created its Direct3D device, well after the plugins are loaded. */
 static DWORD WINAPI wait_for_proper_shaders(LPVOID unused) {
@@ -197,6 +313,7 @@ static DWORD WINAPI wait_for_proper_shaders(LPVOID unused) {
         HMODULE ps = GetModuleHandleA("ProperShaders.asi");
         if (ps) {
             install(ps);
+            install_sun_fade(ps);
             return 0;
         }
         Sleep(10);
@@ -209,9 +326,10 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(self);
         HMODULE ps = GetModuleHandleA("ProperShaders.asi");
-        if (ps)
+        if (ps) {
             install(ps);
-        else
+            install_sun_fade(ps);
+        } else
             CloseHandle(CreateThread(NULL, 0, wait_for_proper_shaders, NULL, 0, NULL));
     }
     return TRUE;
