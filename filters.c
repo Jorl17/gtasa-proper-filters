@@ -53,7 +53,9 @@ static const unsigned char kExpected[] = {
     0x30, 0x10, 0x83, 0xec, 0x08, 0x8b, 0xf9, 0x8b, 0xd4, 0x8b, 0xce, 0xc7, 0x00, 0x90, 0x97, 0x31, 0x10};
 #define STOLEN 6 /* push ebp; mov ebp, esp; and esp, -8 */
 
-typedef void(__fastcall *ReadFilters)(void *settings, void *unused);
+/* A __thiscall function: the settings block in ECX and one argument on the stack, which it removes (ret 4). As
+ * __fastcall, ECX is the first argument, EDX the unused second, and the stack argument the third. */
+typedef void(__fastcall *ReadFilters)(void *settings, void *unused, void *source);
 static ReadFilters g_original;
 static char g_ini[MAX_PATH];
 static char g_log[MAX_PATH];
@@ -67,8 +69,8 @@ static void log_line(const char *text) {
     fclose(f);
 }
 
-static void __fastcall read_filters_hook(void *settings, void *unused) {
-    g_original(settings, unused);
+static void __fastcall read_filters_hook(void *settings, void *unused, void *source) {
+    g_original(settings, unused, source);
     int index = (int)GetPrivateProfileIntA("RockstarFilters", "ColorFilter", 0, g_ini) - FIRST_STYLE;
     if (index < 0 || index >= STYLE_COUNT) return;
     const Style *style = &kStyles[index];
