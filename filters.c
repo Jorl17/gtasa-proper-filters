@@ -18,6 +18,11 @@
  * number into the base filter and the adjusted values. We check the function's bytes first and leave Proper Shaders
  * alone when they differ, for example in another version.
  *
+ * At night the tint of the PS2 filter turns the glow around a street lamp into a flat cyan disc. The PS2 Light styles
+ * correct that in our version of the filter's shader (shader/ps2_filter.hlsl), which replaces the one in
+ * RockstarFilters.psfx. We send the correction in the alpha of g_vColor1, which Proper Shaders' own shader does not
+ * use, so with the original shader the styles still work, without the correction.
+ *
  * We also fade the sun's star (StarFlare_Sun) in and out smoothly. Proper Shaders' StarExtract shader decides whether
  * the sun is hidden by testing the depth at 5 points around it on every frame, so the star jumps between 0, 20, 40,
  * 60, 80 and 100% when a building passes in front of the sun. We turn that test off through its own switch
@@ -26,26 +31,49 @@
  * each address was found. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../plugin-log/plugin_log.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 
 enum Filter { FILTER_NEUTRAL = 0, FILTER_PC = 1, FILTER_PS2 = 2, FIRST_STYLE = 3 };
 
+/* How the PS2 filter treats spots brighter than it can show. The shader has the same numbers. */
+enum Highlights {
+    HIGHLIGHTS_ORIGINAL = 0,
+    HIGHLIGHTS_HOTSPOTS = 1,
+    HIGHLIGHTS_HOTSPOTS_WHITE = 2,
+    HIGHLIGHTS_HOTSPOTS_SMALL = 3,
+    HIGHLIGHTS_WHOLE = 4,
+    HIGHLIGHTS_WHOLE_WHITE = 5,
+};
+
 typedef struct {
     const char *name;
     enum Filter filter;
     float exposure_day, exposure_night, white_point, gamma, intensity_scale;
+    enum Highlights highlights;
+    float hdr_lights; /* how far lights at night rise in HDR, with AppRecipes.HdrOutput.asi: 1.5 is up to 2.5 times */
 } Style;
 
 /* ColorFilter = FIRST_STYLE + index. */
+#define PS2_LIGHT FILTER_PS2, 0.5f, 0.5f, -0.2f, -0.1f, 1.0f
 static const Style kStyles[] = {
-    /* name                              filter      exp day  exp night  white  gamma  intensity */
-    {"PS2 Light (App Recipes)",          FILTER_PS2, 0.5f,    0.5f,      -0.2f, -0.1f, 1.0f},
-    {"PS2 Brighter (App Recipes)",       FILTER_PS2, 1.0f,    0.5f,      -0.4f, -0.2f, 1.0f},
-    {"PS2 Brightest (App Recipes)",      FILTER_PS2, 1.5f,    1.0f,      -0.5f, -0.2f, 0.9f},
-    {"PS2 Soft Tint (App Recipes)",      FILTER_PS2, 1.0f,    0.5f,      -0.4f, -0.2f, 0.6f},
-    {"PC/Xbox Brighter (App Recipes)",   FILTER_PC,  1.0f,    0.5f,      -0.4f, -0.2f, 1.0f},
+    /* name, filter, exposure by day and at night, white point, gamma, intensity, highlights, HDR lights */
+    {"PS2 Light (App Recipes)", PS2_LIGHT, HIGHLIGHTS_HOTSPOTS, 0.0f},
+    {"PS2 Brighter (App Recipes)", FILTER_PS2, 1.0f, 0.5f, -0.4f, -0.2f, 1.0f, HIGHLIGHTS_ORIGINAL, 0.0f},
+    {"PS2 Brightest (App Recipes)", FILTER_PS2, 1.5f, 1.0f, -0.5f, -0.2f, 0.9f, HIGHLIGHTS_ORIGINAL, 0.0f},
+    {"PS2 Soft Tint (App Recipes)", FILTER_PS2, 1.0f, 0.5f, -0.4f, -0.2f, 0.6f, HIGHLIGHTS_ORIGINAL, 0.0f},
+    {"PC/Xbox Brighter (App Recipes)", FILTER_PC, 1.0f, 0.5f, -0.4f, -0.2f, 1.0f, HIGHLIGHTS_ORIGINAL, 0.0f},
+    {"PS2 Light, white lamps", PS2_LIGHT, HIGHLIGHTS_HOTSPOTS_WHITE, 0.0f},
+    {"PS2 Light, small glow", PS2_LIGHT, HIGHLIGHTS_HOTSPOTS_SMALL, 0.0f},
+    {"PS2 Light, whole picture", PS2_LIGHT, HIGHLIGHTS_WHOLE, 0.0f},
+    {"PS2 Light, whole picture white", PS2_LIGHT, HIGHLIGHTS_WHOLE_WHITE, 0.0f},
+    {"PS2 Light Old", PS2_LIGHT, HIGHLIGHTS_ORIGINAL, 0.0f},
+    {"PS2 Light, whole picture, HDR lights", PS2_LIGHT, HIGHLIGHTS_WHOLE, 1.5f},
+    {"PS2 Light, whole picture, strong HDR lights", PS2_LIGHT, HIGHLIGHTS_WHOLE, 3.0f},
+    {"PS2 Light, small glow, HDR lights", PS2_LIGHT, HIGHLIGHTS_HOTSPOTS_SMALL, 1.5f},
+    {"PS2 Light, small glow, strong HDR lights", PS2_LIGHT, HIGHLIGHTS_HOTSPOTS_SMALL, 3.0f},
 };
 #define STYLE_COUNT ((int)(sizeof kStyles / sizeof kStyles[0]))
 
@@ -77,20 +105,24 @@ static const unsigned char kClampCmp[] = {0x83, 0xfa, 0x02};
  * __fastcall, ECX is the first argument, EDX the unused second, and the stack argument the third. */
 typedef void(__fastcall *ReadFilters)(void *settings, void *unused, void *source);
 static ReadFilters g_original;
+static enum Highlights g_highlights; /* of the style in use */
+static volatile float g_hdr_lights;  /* of the style in use */
 static char g_ini[MAX_PATH];
 static char g_log[MAX_PATH];
 
-static void log_line(const char *text) {
-    FILE *f = fopen(g_log, "a");
-    if (!f) return;
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d %s\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, text);
-    fclose(f);
+static void log_text(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    plugin_log_v(g_log, format, args);
+    va_end(args);
 }
+
+static void log_line(const char *text) { log_text("%s", text); }
 
 static void __fastcall read_filters_hook(void *settings, void *unused, void *source) {
     g_original(settings, unused, source);
+    g_highlights = HIGHLIGHTS_ORIGINAL;
+    g_hdr_lights = 0.0f;
     unsigned char *s = (unsigned char *)settings;
     int index = *(int *)(s + OFS_COLOR_FILTER) - FIRST_STYLE;
     if (index < 0) return;
@@ -100,6 +132,8 @@ static void __fastcall read_filters_hook(void *settings, void *unused, void *sou
     }
     const Style *style = &kStyles[index];
     *(int *)(s + OFS_COLOR_FILTER) = style->filter;
+    g_highlights = style->highlights;
+    g_hdr_lights = style->hdr_lights;
     *(float *)(s + OFS_INTENSITY) *= style->intensity_scale;
     *(float *)(s + OFS_EXP_DAY) += style->exposure_day;
     *(float *)(s + OFS_EXP_NIGHT) += style->exposure_night;
@@ -305,6 +339,48 @@ static void install_sun_fade(HMODULE ps) {
         log_line("Sun star fade on.");
 }
 
+/* The correction of bright spots. Before each frame's colour filter, Proper Shaders sets g_vColor1 from the call below,
+ * and we point that call at our function. The game's balance between day and night models is 0 by day and 1 at night,
+ * with an hour of change at dusk and at dawn. We use it as the strength, so by day the filter is the original one. */
+#define CALL_COLOR1_RVA (0x100e8515u - PS_BASE)
+#define NAME_COLOR1_RVA (0x10319630u - PS_BASE)
+#define GAME_NIGHT_BALANCE 0x8D12C0u
+static float night_balance(void) {
+    float night = *(volatile float *)GAME_NIGHT_BALANCE;
+    return night > 0.0f ? (night < 1.0f ? night : 1.0f) : 0.0f;
+}
+
+/* AppRecipes.HdrOutput.asi reads this on every frame. */
+__declspec(dllexport) float __cdecl AppRecipesHdrLights(void) {
+    return g_hdr_lights > 0.0f ? g_hdr_lights * night_balance() : 0.0f;
+}
+
+static void __fastcall set_filter_color1(void *effect, void *unused, const char *name, const float *value) {
+    float color[4] = {value[0], value[1], value[2], value[3]};
+    if (g_highlights != HIGHLIGHTS_ORIGINAL) {
+        color[3] = 2.0f * (float)g_highlights + night_balance();
+    }
+    g_set_vector(effect, unused, name, color);
+}
+
+static void install_highlights(HMODULE ps) {
+    unsigned char *base = (unsigned char *)ps;
+    unsigned char *set_vector = base + SET_VECTOR_RVA, *call = base + CALL_COLOR1_RVA;
+    if (memcmp(set_vector, kSetVectorCode, sizeof kSetVectorCode) != 0 ||
+        memcmp(base + NAME_COLOR1_RVA, "g_vColor1", sizeof "g_vColor1") != 0) {
+        log_line("ProperShaders.asi is not the version we know: the colour filters keep their bright spots.");
+        return;
+    }
+    g_set_vector = (SetVector)(void *)set_vector;
+    if (redirect_call(call, set_vector, (void *)set_filter_color1)) log_line("Correction of bright spots on.");
+}
+
+static void install_all(HMODULE ps) {
+    install(ps);
+    install_sun_fade(ps);
+    install_highlights(ps);
+}
+
 /* ProperShaders.asi may load after us, so we wait for it on a thread. It reads its settings only once the game has
  * created its Direct3D device, well after the plugins are loaded. */
 static DWORD WINAPI wait_for_proper_shaders(LPVOID unused) {
@@ -312,8 +388,7 @@ static DWORD WINAPI wait_for_proper_shaders(LPVOID unused) {
     for (int i = 0; i < 6000; i++) {
         HMODULE ps = GetModuleHandleA("ProperShaders.asi");
         if (ps) {
-            install(ps);
-            install_sun_fade(ps);
+            install_all(ps);
             return 0;
         }
         Sleep(10);
@@ -326,10 +401,9 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(self);
         HMODULE ps = GetModuleHandleA("ProperShaders.asi");
-        if (ps) {
-            install(ps);
-            install_sun_fade(ps);
-        } else
+        if (ps)
+            install_all(ps);
+        else
             CloseHandle(CreateThread(NULL, 0, wait_for_proper_shaders, NULL, 0, NULL));
     }
     return TRUE;

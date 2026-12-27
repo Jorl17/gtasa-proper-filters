@@ -2,10 +2,21 @@
 
 Extra colour filter styles for SA Proper Shaders 12-26, picked in F4 > PostFX > Color filter.
 
-The styles are in kStyles in filters.c: PS2 Light, PS2 Brighter, PS2 Brightest, PS2 Soft Tint and PC/Xbox
-Brighter, as ColorFilter 3 to 7. Each is one of Proper Shaders' filters with amounts added to ScreenExpOffset_Day,
-ScreenExpOffset_Night, WhitePointOverride and GammaOffset and a factor for ColorFilterIntensity, over the values in
-the ini.
+The styles are in kStyles in filters.c, as ColorFilter 3 to 16. Each is one of Proper Shaders' filters with amounts
+added to ScreenExpOffset_Day, ScreenExpOffset_Night, WhitePointOverride and GammaOffset and a factor for
+ColorFilterIntensity, over the values in the ini.
+
+At night the PS2 filter turns the glow around street lamps into flat cyan discs. PS2 Light and the four styles named
+"PS2 Light, ..." correct that, and PS2 Light Old does not. The correction is in shader/ps2_filter.hlsl and is off by
+day. It requires our version of Proper Shaders' RockstarFilters.psfx in resources\shaders, made with
+
+    python tools/build_shader.py <original RockstarFilters.psfx> <output file>
+
+With the original file, those styles look like PS2 Light Old.
+
+The styles with "HDR lights" in the name look like the style they are named after, and lamps, their glow, signs and
+windows are brighter in HDR at night. This requires AppRecipes.HdrOutput.asi, which reads the amount from the exported
+function AppRecipesHdrLights on every frame. In SDR they look the same as that style.
 
 The add-on also fades the sun's star (StarFlare_Sun) in and out over about a third of a second when buildings, cars
 or objects pass in front of the sun. Proper Shaders hides it in steps of 20 % within one frame. PORTING.md, section 6,
