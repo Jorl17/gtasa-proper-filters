@@ -4,7 +4,7 @@
 `ProperShaders - PostFX.ini` into a settings block. Its address, its first bytes, the offsets of the values in the
 block and the two places of the 0..2 clamp of `ColorFilter` all come from that version. When the first bytes do not
 match, the add-on does nothing and writes a line to `AppRecipes.ProperShadersFilters.log`, so a new version keeps
-Proper Shaders' own three filters.
+[Proper Shaders](https://www.patreon.com/djjr)' own three filters.
 
 Addresses are for the image base `0x10000000`; the add-on works with the offset from the base (RVA).
 
@@ -45,7 +45,7 @@ Read them from the disassembly: each `calll` of the float reader with the key's 
 
 ## 4. The clamp of ColorFilter
 
-Proper Shaders clamps `ColorFilter` to 0..2. The F4 editor passes its unsaved values through this function, so our
+[Proper Shaders](https://www.patreon.com/djjr) clamps `ColorFilter` to 0..2. The F4 editor passes its unsaved values through this function, so our
 styles must survive it: the add-on raises the limit to 127 in two places, the stored limit `mov dword [esp+0x1c], 2`
 (its `2` at +0x13) and `cmp edx, 2` right after the integer read of `ColorFilter` (its `2` at +0x6E). Find both in the
 first lines of the function: the limit is stored before the first read, and the compare comes right after the call
@@ -58,7 +58,7 @@ Nothing to port: the F4 editor builds the Color filter dropdown from the `{0=...
 
 ## 6. The sun star fade
 
-`filters.c` also changes how Proper Shaders hides the sun's star (`[SimulateHDR] StarFlare_Sun`) behind buildings.
+`filters.c` also changes how [Proper Shaders](https://www.patreon.com/djjr) hides the sun's star (`[SimulateHDR] StarFlare_Sun`) behind buildings.
 It needs three places in `ProperShaders.asi` and three in `gta_sa.exe`.
 
 ### Why
@@ -99,5 +99,5 @@ visible, faded over `kSunFadeSeconds` (0.35 s). The probe call sets `z` to 0, wh
 
 These come from gta-reversed (`RH_ScopedInstall` and `StaticRef` lines in `World.cpp` and `TimeCycle.h`).
 
-When any checked byte differs, the add-on logs "the sun star keeps its own test" and leaves the star as Proper Shaders
+When any checked byte differs, the add-on logs "the sun star keeps its own test" and leaves the star as [Proper Shaders](https://www.patreon.com/djjr)
 made it.

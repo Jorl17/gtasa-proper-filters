@@ -17,7 +17,7 @@ This is one part of [my custom GTA San Andreas mod set](https://github.com/Jorl1
 1. Install everything under "What you need".
 2. Download this repository and build the add-on, see [Build and tests](#build-and-tests). You get the file `AppRecipes.ProperShadersFilters.asi`.
 3. Close the game. Make a new folder in `modloader`, for example `modloader/Proper Shaders Filters`, and copy `AppRecipes.ProperShadersFilters.asi` into it.
-4. Start the game. Press F4 in the game and choose a filter under PostFX > Color filter. When the new filters are not in the list, open `AppRecipes.ProperShadersFilters.log`. For this add-on, the log is in the folder of Proper Shaders. The line `Extra colour filters on.` means that the add-on works.
+4. Start the game. Press F4 in the game and choose a filter under PostFX > Color filter. When the new filters are not in the list, open `AppRecipes.ProperShadersFilters.log`. For this add-on, the log is in the folder of [Proper Shaders](https://www.patreon.com/djjr). The line `Extra colour filters on.` means that the add-on works.
 
 To remove the add-on, first choose one of the original filters in the F4 menu, and then delete the folder.
 
@@ -25,25 +25,25 @@ I normally install my whole game with [App Recipes](https://github.com/Jorl17/ap
 
 ## Settings
 
-You choose the filter in the F4 menu of Proper Shaders, and this add-on has no settings file.
+You choose the filter in the F4 menu of [Proper Shaders](https://www.patreon.com/djjr), and this add-on has no settings file.
 
-**The correction of the glow at night** is optional. It needs a changed copy of the file `RockstarFilters.psfx` of Proper Shaders. This file belongs to its authors, so you make the copy yourself, with Python 3:
+**The correction of the glow at night** is optional. It needs a changed copy of the file `RockstarFilters.psfx` of [Proper Shaders](https://www.patreon.com/djjr). This file belongs to its authors, so you make the copy yourself, with [Python 3](https://www.python.org):
 
     python tools/build_shader.py <original RockstarFilters.psfx> <output file>
 
-Then keep a backup of the original in `resources/shaders` of Proper Shaders, and replace it with the new file. With the original file, the corrected filters look like "PS2 Light Old".
+Then keep a backup of the original in `resources/shaders` of [Proper Shaders](https://www.patreon.com/djjr), and replace it with the new file. With the original file, the corrected filters look like "PS2 Light Old".
 
 ## How it works
 
-**The filters.** Proper Shaders reads its colour filter in the function at `0x100E8CE0` and allows only the numbers 0 to 2. We raise this limit and give the numbers 3 to 16 a meaning. Each of our filters is one of the original ones with changes to the exposure by day and night, the white point, the gamma and the strength of the filter. They are in `kStyles` in `filters.c`. When the game starts, we write their names into the comment after `ColorFilter` in `settings/ProperShaders - PostFX.ini` of Proper Shaders, because the F4 editor builds its list from that comment.
+**The filters.** [Proper Shaders](https://www.patreon.com/djjr) reads its colour filter in the function at `0x100E8CE0` and allows only the numbers 0 to 2. We raise this limit and give the numbers 3 to 16 a meaning. Each of our filters is one of the original ones with changes to the exposure by day and night, the white point, the gamma and the strength of the filter. They are in `kStyles` in `filters.c`. When the game starts, we write their names into the comment after `ColorFilter` in `settings/ProperShaders - PostFX.ini` of [Proper Shaders](https://www.patreon.com/djjr), because the F4 editor builds its list from that comment.
 
 **Glow at night.** At night, the PS2 filter turns the glow around street lamps into flat cyan discs. "PS2 Light" and the filters whose names start with "PS2 Light," correct this, and "PS2 Light Old" does not. The correction needs a changed shader file, see [Settings](#settings).
 
-**HDR lights.** We export the function `AppRecipesHdrLights`, from which HDR Output reads in every frame how much brighter the lamps should be.
+**HDR lights.** We export the function `AppRecipesHdrLights`, from which [HDR Output](https://github.com/Jorl17/gtasa-hdr-output) reads in every frame how much brighter the lamps should be.
 
-**The star of the sun.** Proper Shaders tests five points around the sun in each frame, so the star has only the strengths 0, 20, 40, 60, 80 and 100 % and jumps between them. We turn this test off and check the way to the sun with the function of the game. The star then fades over about a third of a second.
+**The star of the sun.** [Proper Shaders](https://www.patreon.com/djjr) tests five points around the sun in each frame, so the star has only the strengths 0, 20, 40, 60, 80 and 100 % and jumps between them. We turn this test off and check the way to the sun with the function of the game. The star then fades over about a third of a second.
 
-We change Proper Shaders in memory, and only when the first bytes of the function are those of version 12-26. [PORTING.md](PORTING.md) lists all places and how to find them in another version.
+We change [Proper Shaders](https://www.patreon.com/djjr) in memory, and only when the first bytes of the function are those of version 12-26. [PORTING.md](PORTING.md) lists all places and how to find them in another version.
 
 ### Addresses in gta_sa.exe 1.0 US
 
@@ -67,7 +67,7 @@ The offsets count from the start of the loaded file:
 
 ## Build and tests
 
-Put the `bin` folder of llvm-mingw in `PATH` and run this in a shell such as Git Bash:
+Put the `bin` folder of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) in `PATH` and run this in a shell such as [Git Bash](https://git-scm.com/downloads):
 
     sh build.sh
 
