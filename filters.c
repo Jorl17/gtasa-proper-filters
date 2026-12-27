@@ -31,7 +31,7 @@
  * each address was found. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include "../plugin-log/plugin_log.h"
+#include "plugin_log.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>

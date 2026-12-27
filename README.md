@@ -1,4 +1,25 @@
-# AppRecipes.ProperShadersFilters.asi
+# Proper Shaders Filters
+
+More colour filters for SA Proper Shaders.
+
+An add-on for GTA San Andreas. It is part of [my custom GTA San Andreas mod set](https://github.com/Jorl17/gtasa-mods), the way in which I play the game. That repository lists all the parts.
+
+## What you need
+
+- GTA San Andreas **1.0 US** (`gta_sa.exe`). Other versions have other addresses, and Steam and Rockstar copies must be downgraded first.
+- [Mod Loader](https://github.com/thelink2012/modloader) and an ASI loader.
+- SA Proper Shaders 12-26 by Junior_Djjr and Jéssica Natália ([Patreon](https://www.patreon.com/djjr)).
+
+## Install
+
+1. Install everything under "What you need".
+2. Build the add-on, see "Build". There are no ready builds here yet.
+3. Close the game and put the `.asi` file into a new folder in `modloader`, for example `modloader/Proper Shaders Filters/`.
+4. Start the game. The `.log` file next to the add-on says whether it works. To remove the add-on, delete the file again.
+
+I install my own setup with [App Recipes](https://github.com/Jorl17/app-recipes), my personal tool that puts a whole modded game together from a recipe. You do not need it for this add-on.
+
+## Details
 
 Extra colour filter styles for SA Proper Shaders 12-26, picked in F4 > PostFX > Color filter.
 
@@ -31,3 +52,21 @@ Build with llvm-mingw:
 
 It hooks the function at 0x100e8ce0 in ProperShaders.asi 12-26 and checks that function's first bytes first. With any
 other version it writes a line to AppRecipes.ProperShadersFilters.log in the Proper Shaders folder and does nothing.
+
+## Addresses
+
+What we read, call or change in `gta_sa.exe` 1.0 US, with the names from the source:
+
+| Address | Name | |
+|---|---|---|
+| `0x56A490` | `GAME_LINE_OF_SIGHT_CLEAR` |  |
+| `0x8D12C0` | `GAME_NIGHT_BALANCE` |  |
+| `0xB6F028` | `GAME_CAMERA` |  |
+| `0xB79FD0` | `GAME_STORED_VALUE` |  |
+| `0xB7CA50` | `GAME_VECTOR_TO_SUN` |  |
+
+Tests: `test_list.c`. The comment at the top of each one says how to run it.
+
+## Licence
+
+GNU General Public License, version 3, see [LICENSE](LICENSE). GTA San Andreas belongs to Rockstar Games, and the other mods to their authors. This project has no connection to them.
