@@ -27,7 +27,7 @@ I normally install my whole game with [App Recipes](https://github.com/Jorl17/ap
 
 You choose the filter in the F4 menu of [Proper Shaders](https://www.patreon.com/djjr), and this add-on has no settings file.
 
-**The correction of the glow at night** is optional. It needs a changed copy of the file `RockstarFilters.psfx` of [Proper Shaders](https://www.patreon.com/djjr). This file belongs to its authors, so you make the copy yourself, with [Python 3](https://www.python.org):
+**The correction of the glow at night** is optional. For it, you need a changed copy of the file `RockstarFilters.psfx` of [Proper Shaders](https://www.patreon.com/djjr). This file is not ours, so you make the copy yourself, with [Python 3](https://www.python.org):
 
     python tools/build_shader.py <original RockstarFilters.psfx> <output file>
 
@@ -35,7 +35,7 @@ Then keep a backup of the original in `resources/shaders` of [Proper Shaders](ht
 
 ## How it works
 
-**The filters.** [Proper Shaders](https://www.patreon.com/djjr) reads its colour filter in the function at `0x100E8CE0` and allows only the numbers 0 to 2. We raise this limit and give the numbers 3 to 16 a meaning. Each of our filters is one of the original ones with changes to the exposure by day and night, the white point, the gamma and the strength of the filter. They are in `kStyles` in `filters.c`. When the game starts, we write their names into the comment after `ColorFilter` in `settings/ProperShaders - PostFX.ini` of [Proper Shaders](https://www.patreon.com/djjr), because the F4 editor builds its list from that comment.
+**The filters.** [Proper Shaders](https://www.patreon.com/djjr) reads the colour filter in the function at `0x100E8CE0` and allows only the numbers 0 to 2. We raise this limit and give the numbers 3 to 16 a meaning. Each of our filters is one of the original ones with changes to the exposure by day and night, the white point, the gamma and the strength of the filter. They are in `kStyles` in `filters.c`. When the game starts, we write their names into the comment after `ColorFilter` in `settings/ProperShaders - PostFX.ini` of [Proper Shaders](https://www.patreon.com/djjr), because the F4 editor builds its list from that comment.
 
 **Glow at night.** At night, the PS2 filter turns the glow around street lamps into flat cyan discs. "PS2 Light" and the filters whose names start with "PS2 Light," correct this, and "PS2 Light Old" does not. The correction needs a changed shader file, see [Settings](#settings).
 
@@ -73,7 +73,7 @@ Put the `bin` folder of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) in 
 
 `build.sh` builds only the add-on.
 
-`test_list.c` writes the names of the filters into a copy of `ProperShaders - PostFX.ini`. It has no checks of its own. Compare the file before and after: only the list after `ColorFilter` may be different, and a second run must change nothing.
+`test_list.c` writes the names of the filters into a copy of `ProperShaders - PostFX.ini`. There are no checks in it. Compare the file before and after: only the list after `ColorFilter` may be different, and a second run must change nothing.
 
     i686-w64-mingw32-clang -O1 -static -o test_list.exe test_list.c
     test_list.exe <copy of ProperShaders - PostFX.ini> <log file>
